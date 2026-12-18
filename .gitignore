@@ -1,0 +1,7 @@
+# Real configuration and credentials
+.env
+
+# Runtime data bind-mounted by docker-compose.yml (database files, broker data, certificates)
+mysql/
+mosquitto/
+letsencrypt/

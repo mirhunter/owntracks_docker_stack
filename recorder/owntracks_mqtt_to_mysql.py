@@ -4,6 +4,14 @@ import mysql.connector
 from mysql.connector import Error
 import os
 
+def require_env(name):
+    """A credential or account name must be set explicitly: no built-in defaults."""
+    value = os.environ.get(name, '')
+    if not value:
+        raise SystemExit(f"{name} is not set (see .env.example)")
+    return value
+
+
 # MQTT Configuration
 MQTT_BROKER = os.environ.get('MQTT_BROKER', 'localhost')
 MQTT_PORT = int(os.environ.get('MQTT_PORT', 1883))
@@ -13,9 +21,9 @@ MQTT_TOPIC = "owntracks/+/+"
 
 # MySQL Configuration
 MYSQL_HOST = os.environ.get('MYSQL_HOST', 'localhost')
-MYSQL_USER = os.environ.get('MYSQL_USER', 'youruser')
-MYSQL_PASSWORD = os.environ.get('MYSQL_PASSWORD', 'yourpassword')
-MYSQL_DATABASE = os.environ.get('MYSQL_DATABASE', 'owntracksdb')
+MYSQL_USER = require_env('MYSQL_USER')
+MYSQL_PASSWORD = require_env('MYSQL_PASSWORD')
+MYSQL_DATABASE = os.environ.get('MYSQL_DATABASE', 'owntracks')
 
 def on_connect(client, userdata, flags, rc):
     """Callback for when the client receives a CONNACK response from the server."""
