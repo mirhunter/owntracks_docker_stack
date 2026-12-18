@@ -1,26 +1,23 @@
 #!/bin/sh
+# Build the recorder image and run it standalone.
+# Settings come from an env file (default: ./.env, see .env.example); nothing is hard-coded here.
+set -eu
 
-MQTT_SERVER="mqtt.domain.tld"
-MQTT_PORT="1883"
-MQTT_USER="user"
-MQTT_PASSWORD="password"
+ENV_FILE="${1:-.env}"
 
-MYSQL_SERVER="mysql.domain.tld"
-MYSQL_SCHEMA="owntracks"
-MYSQL_USER="user"
-MYSQL_PASSWORD="password"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "Missing $ENV_FILE. Copy .env.example to .env and fill it in." >&2
+  exit 1
+fi
+if grep -Eq '^(MYSQL_PASSWORD|MQTT_PASSWORD|MYSQL_ROOT_PASSWORD)=(change-me|)$' "$ENV_FILE"; then
+  echo "$ENV_FILE still has a placeholder or empty password. Set real values first." >&2
+  exit 1
+fi
 
 docker build -t owntracks-mqtt-mysql .
 
 docker run \
   --name owntracks-mqtt-container \
   --restart=always \
-  -e MQTT_BROKER=$MQTT_SERVER \
-  -e MQTT_PORT=$MQTT_PORT \
-  -e MQTT_USERNAME=$MQTT_USER \
-  -e MQTT_PASSWORD=$MQTT_PASSWORD \
-  -e MYSQL_HOST=$MYSQL_SERVER \
-  -e MYSQL_USER=$MYSQL_USER \
-  -e MYSQL_PASSWORD=$MYSQL_PASSWORD \
-  -e MYSQL_DATABASE=$MYSQL_SCHEMA \
+  --env-file "$ENV_FILE" \
   owntracks-mqtt-mysql
