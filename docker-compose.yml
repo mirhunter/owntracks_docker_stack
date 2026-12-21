@@ -32,7 +32,7 @@ services:
     environment:
       - TZ=${TZ}
     healthcheck:
-      test: ["CMD", "mosquitto_ctrl", "status"]
+      test: ["CMD", "nc", "-z", "127.0.0.1", "1883"]
       interval: 30s
       timeout: 10s
       retries: 5
