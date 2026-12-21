@@ -53,6 +53,22 @@ function drawTrack() {
   map.setPaintProperty('track', 'line-color', track.color);
 }
 
+// The panel can be folded away; the choice is remembered per browser
+function showPanel(minimized) {
+  $('panel').classList.toggle('min', minimized);
+  const button = $('minimize');
+  button.textContent = minimized ? '☰' : '–';
+  button.title = minimized ? 'Show panel' : 'Minimize panel';
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-expanded', String(!minimized));
+}
+$('minimize').onclick = () => {
+  const minimized = !$('panel').classList.contains('min');
+  localStorage.minimized = minimized ? '1' : '';
+  showPanel(minimized);
+};
+showPanel(localStorage.minimized === '1');
+
 // All text goes in as text nodes, so names can never be read as markup
 function h(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
