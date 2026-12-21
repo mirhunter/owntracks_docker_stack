@@ -5,11 +5,10 @@ architecture and configuration, and [CONTRIBUTING.md](CONTRIBUTING.md) for the c
 
 ## Layout
 
-- `docker-compose.yml`: MySQL (`db`), Mosquitto (`mqtt`), PHP (`apache`) and `recorder`
-- `recorder/owntracks_mqtt_to_mysql.py`: MQTT subscriber that writes to MySQL
-- `Dockerfile`: builds the recorder image, `owntracks-mqtt-mysql`
-- `www/status.php`: database health check; the map web page is not in this repository
-- `build_deploy.sh`: runs only the recorder against an existing broker and database
+- `app/main.py`: web API, live updates, roles; `app/broker.py`: MQTT and device logins
+- `app/db.py`: schema and migrations; `app/static/`: the web page (no build step)
+- `broker/`: Mosquitto configuration and first-run setup
+- `docker-compose.yml`, plus the optional `docker-compose.traefik.yml`
 
 ## Checks
 
@@ -17,21 +16,19 @@ There is no test suite or CI. Run what applies to your change:
 
 ```
 docker compose --env-file .env.example config -q
-docker build -t owntracks-mqtt-mysql .
-sh -n build_deploy.sh
+docker compose up -d --build
 ```
 
-A successful parse or build does not show that the stack works. Say what you did and did not run.
+A successful build does not show that the stack works. Say what you did and did not run.
 
 ## Things to know
 
-- Compose uses the recorder image by name and does not build it. Rebuild after editing `recorder/`.
-- A service reads only the variables listed in its `environment:` block.
-- A service with no `networks:` entry cannot reach the services on `backend` by name.
-- A new setting goes in `docker-compose.yml`, `.env.example` and the table in `README.md`.
-- Health check commands must exist inside that service's image.
-- The recorder creates the `locations` table only if it is missing. A column change needs a
-  migration for existing databases.
+- The app runs as a single process: live-update listeners and rate limits are in memory.
+- Every query and endpoint must be limited to the signed-in user's account.
+- Changing who can receive what means updating the broker roles in `app/broker.py`.
+- Put page text in with DOM text nodes, never as HTML.
+- A new setting goes in `docker-compose.yml` and `.env.example`.
+- A schema change needs a migration in `app/db.py` for existing databases.
 
 ## Rules
 

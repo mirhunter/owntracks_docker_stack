@@ -1,12 +1,9 @@
 services:
   db:
-    image: mysql
-    container_name: mysql
+    image: mysql:8.4
     restart: unless-stopped
     volumes:
       - ./mysql/data:/var/lib/mysql
-    ports:
-      - 3306:3306
     environment:
       - TZ=${TZ}
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
@@ -14,95 +11,74 @@ services:
       - MYSQL_USER=${MYSQL_USER}
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 30s
+      # Over TCP, so it stays unhealthy during first-run initialisation
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
       timeout: 10s
-      retries: 5
+      retries: 30
     networks:
       - backend
+
   mqtt:
-    image: eclipse-mosquitto:openssl
-    container_name: mosquitto
+    image: eclipse-mosquitto:2
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
     volumes:
-      - ./mosquitto/config:/mosquitto/config
-      - ./letsencrypt:/mosquitto/config/letsencrypt
+      - ./broker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./broker/entrypoint.sh:/entrypoint.sh:ro
       - ./mosquitto/data:/mosquitto/data
-      - ./mosquitto/log:/mosquitto/log
     environment:
       - TZ=${TZ}
+      - MQTT_USERNAME=${MQTT_USERNAME}
+      - MQTT_PASSWORD=${MQTT_PASSWORD}
+    ports:
+      - "${MQTT_BIND:-0.0.0.0}:${MQTT_HOST_PORT:-1883}:1883"
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "1883"]
       interval: 30s
       timeout: 10s
       retries: 5
-    labels:
-      - "traefik.enable=true"
-      - "traefik.tcp.routers.mqtt.rule=HostSNI(`*`)"
-      - "traefik.tcp.routers.mqtt.entrypoints=mqtt"
-      - "traefik.tcp.services.mqtt.loadbalancer.server.port=1883"
-      - "traefik.tcp.routers.mqtts.rule=HostSNI(`*`)"
-      - "traefik.tcp.routers.mqtts.entrypoints=mqtts"
-      - "traefik.tcp.services.mqtts.loadbalancer.server.port=8883"
     networks:
-      - traefik
       - backend
-  apache:
-    image: webdevops/php-apache:8.4
-    volumes:
-      - ./www:/app
-    deploy:
-      mode: replicated
-      replicas: 1
-    depends_on:
-      - db
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.map-http.rule=Host(`map.domain.tld`)"
-      - "traefik.http.routers.map-http.entrypoints=web"
-      - "traefik.http.routers.map-http.middlewares=map-redirectscheme"
-      - "traefik.http.routers.map-https.rule=Host(`map.domain.tld`)"
-      - "traefik.http.routers.map-https.entrypoints=websecure"
-      - "traefik.http.routers.map-https.tls=true"
-      - "traefik.http.routers.map-https.tls.certresolver=letsencrypt"
-      - "traefik.http.services.map-service.loadbalancer.server.port=80"
-      - "traefik.http.middlewares.map-redirectscheme.redirectscheme.scheme=https"
-      - "traefik.http.middlewares.map-redirectscheme.redirectscheme.permanent=true"
-    environment:
-      - WEB_DOCUMENT_ROOT=${WEB_DOCUMENT_ROOT}
-      - PHP_MEMORY_LIMIT=${PHP_MEMORY_LIMIT}
-      - MYSQL_HOST=${MYSQL_HOST}
-      - MYSQL_USER=${MYSQL_USER}
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
-      - MYSQL_DATABASE=${MYSQL_DATABASE}
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost/status.php"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-    networks:
-      - traefik
-      - backend
-  recorder:
-    image: owntracks-mqtt-mysql
+
+  app:
+    build: .
+    image: owntracks-map
     restart: unless-stopped
     depends_on:
-      - db
-      - mqtt
+      db:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8000"
     environment:
+      - TZ=${TZ}
+      - MYSQL_HOST=${MYSQL_HOST}
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - MQTT_BROKER=${MQTT_BROKER}
       - MQTT_PORT=${MQTT_PORT}
       - MQTT_USERNAME=${MQTT_USERNAME}
       - MQTT_PASSWORD=${MQTT_PASSWORD}
-      - MYSQL_HOST=${MYSQL_HOST}
-      - MYSQL_USER=${MYSQL_USER}
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
-      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MQTT_PUBLIC_HOST=${MQTT_PUBLIC_HOST}
+      - MQTT_PUBLIC_PORT=${MQTT_PUBLIC_PORT}
+      - MQTT_PUBLIC_TLS=${MQTT_PUBLIC_TLS}
+      - PUBLIC_URL=${PUBLIC_URL}
+      - SETUP_TOKEN=${SETUP_TOKEN}
+      - MAP_STYLE_URL=${MAP_STYLE_URL}
+      # Proxies whose X-Forwarded-* headers are believed
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
     networks:
       - backend
 
 networks:
-  traefik:
-    external: true
   backend:
     driver: bridge

@@ -1,0 +1,306 @@
+'use strict';
+const $ = id => document.getElementById(id);
+let me, map, view = 'devices', devices = [], accounts = [], following = false;
+const markers = new Map();
+
+// All text goes in as text nodes, so names can never be read as markup
+function h(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children.flat().filter(c => c !== null && c !== undefined));
+  return el;
+}
+
+async function api(path, method = 'GET', body) {
+  const response = await fetch('/api/' + path, {
+    method, headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && me) location.reload();
+  if (!response.ok) {
+    const detail = data.detail;
+    throw new Error(Array.isArray(detail)
+      ? detail.map(d => `${d.loc.at(-1)}: ${d.msg}`).join('; ')
+      : detail || response.statusText);
+  }
+  return data;
+}
+
+function field(label, name, props = {}) {
+  return h('label', {}, label, h('input', { name, required: true, ...props }));
+}
+
+function select(label, name, options, value) {
+  const el = h('select', { name }, options.map(([v, text]) => h('option', { value: v }, text)));
+  if (value !== undefined) el.value = value;
+  return h('label', {}, label, el);
+}
+
+function form(title, fields, button, submit) {
+  const error = h('div', { className: 'error' });
+  return h('form', {
+    onsubmit: async event => {
+      event.preventDefault();
+      error.textContent = '';
+      try { await submit(Object.fromEntries(new FormData(event.target))); }
+      catch (e) { error.textContent = e.message; }
+    },
+  }, h('h3', {}, title), fields, h('button', { className: 'primary' }, button), error);
+}
+
+const action = (label, run, className = '') => h('button', {
+  type: 'button', className,
+  onclick: async () => { try { await run(); } catch (e) { alert(e.message); } },
+}, label);
+
+// Sign in and first-run setup ----------------------------------------------
+
+async function start() {
+  const state = await api('state');
+  me = state.user;
+  if (me) return showMap(state);
+  const setup = state.setup;
+  const fields = [
+    field('Username', 'username', { autocomplete: 'username', pattern: '[A-Za-z0-9_\\-]{1,32}' }),
+    field('Password', 'password', { type: 'password', minLength: setup ? 10 : 1, autocomplete: setup ? 'new-password' : 'current-password' }),
+    setup ? field('Account name (e.g. your household)', 'account') : null,
+    setup && state.setup_token_required ? field('Setup token', 'token', { type: 'password' }) : null,
+  ];
+  $('gate').replaceChildren(form(setup ? 'Create the global admin' : 'Sign in', fields,
+    setup ? 'Create' : 'Sign in', async values => {
+      await api(setup ? 'setup' : 'login', 'POST', values);
+      location.reload();
+    }));
+  $('gate').hidden = false;
+}
+
+// Map ------------------------------------------------------------------------
+
+async function showMap(state) {
+  $('panel').hidden = false;
+  $('who').textContent = `${me.username} · ${me.account}`;
+  document.querySelector('[data-view=admin]').hidden = me.role === 'member';
+  document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { view = b.dataset.view; render(); }; });
+
+  map = new maplibregl.Map({ container: 'map', style: state.style, center: [-40, 30], zoom: 1.5 });
+  // Globe when zoomed out; MapLibre blends to a flat map as you zoom in
+  map.on('style.load', () => map.setProjection({ type: 'globe' }));
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.addControl(new maplibregl.GlobeControl(), 'top-right');
+
+  await refresh();
+  render();
+  fit();
+  const events = new EventSource('/api/events');
+  events.onmessage = event => {
+    const { device_id, ...point } = JSON.parse(event.data);
+    const device = devices.find(d => d.id === device_id);
+    if (!device) return refresh().then(render);
+    device.last = point;
+    place(device);
+    if (following === device_id) map.easeTo({ center: [point.lon, point.lat] });
+    if (view === 'devices') render();
+  };
+  // Catch up on anything missed while the connection was down
+  let dropped = false;
+  events.onerror = () => { dropped = true; };
+  events.onopen = () => { if (dropped) { dropped = false; refresh().then(render); } };
+}
+
+async function refresh() {
+  [devices, accounts] = await Promise.all([api('devices'), api('accounts')]);
+  for (const [id, marker] of markers) {
+    if (!devices.some(d => d.id === id)) { marker.remove(); markers.delete(id); }
+  }
+  devices.forEach(place);
+}
+
+function place(device) {
+  if (!device.last) return;
+  let marker = markers.get(device.id);
+  if (!marker) {
+    const el = h('div', { className: 'marker', onclick: () => focus(device.id) });
+    marker = new maplibregl.Marker({ element: el, opacityWhenCovered: '0' });
+    markers.set(device.id, marker);
+  }
+  const el = marker.getElement();
+  el.textContent = device.tid;
+  el.title = device.label;
+  el.style.background = device.color;
+  marker.setLngLat([device.last.lon, device.last.lat]).addTo(map);
+}
+
+function fit() {
+  const seen = devices.filter(d => d.last);
+  if (!seen.length) return;
+  const bounds = new maplibregl.LngLatBounds();
+  seen.forEach(d => bounds.extend([d.last.lon, d.last.lat]));
+  map.fitBounds(bounds, { padding: 80, maxZoom: 14, duration: 0 });
+}
+
+async function focus(id) {
+  const device = devices.find(d => d.id === id);
+  if (!device.last) return;
+  following = id;
+  map.flyTo({ center: [device.last.lon, device.last.lat], zoom: Math.max(map.getZoom(), 14) });
+  const line = { type: 'Feature', geometry: { type: 'LineString', coordinates: await api(`devices/${id}/track`) } };
+  if (map.getSource('track')) map.getSource('track').setData(line);
+  else {
+    map.addSource('track', { type: 'geojson', data: line });
+    map.addLayer({ id: 'track', type: 'line', source: 'track', paint: { 'line-width': 3 } });
+  }
+  map.setPaintProperty('track', 'line-color', device.color);
+}
+
+// Panels -----------------------------------------------------------------
+
+function ago(time) {
+  const s = Math.max(0, Date.now() / 1000 - time);
+  if (s < 90) return 'just now';
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+const accountName = id => accounts.find(a => a.id === id)?.name ?? '';
+const accountOptions = () => accounts.map(a => [a.id, a.name]);
+const reload = async () => { await refresh(); await render(); };
+
+async function render() {
+  const content = $('content');
+  if (view === 'devices') content.replaceChildren(...deviceList());
+  else if (view === 'me') content.replaceChildren(...mine());
+  else content.replaceChildren(...await manage());
+}
+
+function deviceList() {
+  const rows = devices.map(d => h('div', { className: 'row' },
+    h('div', {}, h('span', { className: 'dot', style: `background:${d.color}` }), h('strong', {}, d.label)),
+    h('div', { className: 'muted' }, [
+      me.role === 'global' ? accountName(d.account_id) : null,
+      `${d.ot_user}/${d.device}`,
+      d.last ? ago(d.last.time) : 'no location yet',
+      d.last?.batt != null ? `${d.last.batt}%` : null,
+    ].filter(Boolean).join(' · ')),
+    d.last ? action('Show', () => focus(d.id)) : null,
+    action('Locate now', () => api(`devices/${d.id}/locate`, 'POST', {})),
+    me.role === 'member' ? null : [
+      action('Set up phone', () => setUp(d)),
+      action('Edit', () => edit(d)),
+      action('Delete', async () => {
+        if (!confirm(`Delete ${d.label}, its login and its location history?`)) return;
+        await api(`devices/${d.id}`, 'DELETE');
+        await reload();
+      }, 'danger'),
+    ]));
+  return [
+    h('h2', {}, 'Devices'),
+    rows.length ? h('div', {}, rows) : h('p', { className: 'muted' }, me.role === 'member' ? 'No devices yet.' : 'No devices yet. Add one under Manage.'),
+    action('Show everyone', () => { following = false; fit(); }),
+  ];
+}
+
+function mine() {
+  return [
+    form('Change password', [
+      field('Current password', 'current', { type: 'password', autocomplete: 'current-password' }),
+      field('New password', 'password', { type: 'password', minLength: 10, autocomplete: 'new-password' }),
+    ], 'Change', async values => { await api('password', 'POST', values); alert('Password changed.'); await render(); }),
+    action('Sign out', async () => { await api('logout', 'POST', {}); location.reload(); }),
+  ];
+}
+
+async function manage() {
+  const users = await api('users');
+  const global = me.role === 'global';
+  const roles = [['member', 'Member (view)'], ['admin', 'Account admin'], ...(global ? [['global', 'Global admin']] : [])];
+  return [
+    form('Add device', [
+      select('Account', 'account_id', accountOptions(), me.account_id),
+      field('Person (topic name, e.g. alex)', 'ot_user', { pattern: '[A-Za-z0-9_\\-]{1,32}' }),
+      field('Device (e.g. phone)', 'device', { pattern: '[A-Za-z0-9_\\-]{1,32}' }),
+      field('Label on the map', 'label'),
+      field('Tracker ID (1-2 characters)', 'tid', { maxLength: 2, pattern: '[A-Za-z0-9]{1,2}' }),
+      field('Color', 'color', { type: 'color', value: '#2b6cb0' }),
+    ], 'Add', async values => {
+      await api('devices', 'POST', { ...values, account_id: Number(values.account_id) });
+      view = 'devices';
+      await reload();
+    }),
+    h('h3', {}, 'Users'),
+    h('div', {}, users.map(u => h('div', { className: 'row' },
+      h('strong', {}, u.username), h('div', { className: 'muted' }, `${accountName(u.account_id)} · ${u.role}`),
+      u.id === me.id ? null : [
+        action('Reset password', async () => {
+          const password = prompt(`New password for ${u.username} (10+ characters)`);
+          if (password) await api(`users/${u.id}`, 'PATCH', { password });
+        }),
+        action('Delete', async () => {
+          if (confirm(`Delete user ${u.username}?`)) { await api(`users/${u.id}`, 'DELETE'); await render(); }
+        }, 'danger'),
+      ]))),
+    form('Add user', [
+      select('Account', 'account_id', accountOptions(), me.account_id),
+      field('Username', 'username', { autocomplete: 'off', pattern: '[A-Za-z0-9_\\-]{1,32}' }),
+      field('Password', 'password', { type: 'password', minLength: 10, autocomplete: 'new-password' }),
+      select('Role', 'role', roles),
+    ], 'Add', async values => {
+      await api('users', 'POST', { ...values, account_id: Number(values.account_id) });
+      await render();
+    }),
+    h('h3', {}, 'Accounts'),
+    h('div', {}, accounts.map(a => h('div', { className: 'row' }, h('strong', {}, a.name), ' ',
+      action('Rename', async () => {
+        const name = prompt('Account name', a.name);
+        if (name) { await api(`accounts/${a.id}`, 'PATCH', { name }); await reload(); }
+      }),
+      global && a.id !== me.account_id ? action('Delete', async () => {
+        if (!confirm(`Delete ${a.name} with all its users, devices and history?`)) return;
+        await api(`accounts/${a.id}`, 'DELETE');
+        await reload();
+      }, 'danger') : null))),
+    global ? form('Add account', [field('Name', 'name')], 'Add', async values => {
+      await api('accounts', 'POST', values);
+      await reload();
+    }) : null,
+  ].filter(Boolean);
+}
+
+function open(...children) {
+  const dialog = $('dialog');
+  dialog.replaceChildren(...children, action('Close', () => dialog.close()));
+  dialog.showModal();
+}
+
+function edit(d) {
+  open(form(`Edit ${d.label}`, [
+    field('Label', 'label', { value: d.label }),
+    field('Tracker ID', 'tid', { value: d.tid, maxLength: 2 }),
+    field('Color', 'color', { type: 'color', value: d.color }),
+  ], 'Save', async values => {
+    await api(`devices/${d.id}`, 'PATCH', values);
+    $('dialog').close();
+    await reload();
+  }));
+}
+
+async function setUp(d) {
+  const once = await api(`devices/${d.id}/provision`, 'POST', {});
+  const qr = h('div');
+  qr.innerHTML = once.qr;  // SVG drawn by our own server
+  open(
+    h('h2', {}, `Set up ${d.label}`),
+    h('p', {}, `Install OwnTracks on the phone, then scan this with its camera. The code works once and expires in ${once.minutes} minutes.`),
+    qr,
+    h('p', {}, h('a', { href: once.link }, 'Open in OwnTracks (if you are on that phone)')),
+    h('p', { className: 'muted' }, 'Setting up again gives the device a new password and disconnects the old one.'),
+    action('Download config file instead', async () => {
+      const { configuration } = await api(`devices/${d.id}/otrc`, 'POST', {});
+      const url = URL.createObjectURL(new Blob([JSON.stringify(configuration, null, 2)], { type: 'application/json' }));
+      h('a', { href: url, download: `${d.ot_user}-${d.device}.otrc` }).click();
+      URL.revokeObjectURL(url);
+    }),
+  );
+}
+
+start().catch(e => { document.body.append(h('p', { className: 'error' }, e.message)); });
