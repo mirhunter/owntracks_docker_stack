@@ -1,22 +1,12 @@
-# Use an official Python runtime as a parent image
-FROM python:3.9-slim
-
-# Set environment variables for non-interactive mode
-ENV DEBIAN_FRONTEND=noninteractive
-
-# Install necessary packages (MySQL client for Python)
-RUN apt-get update && apt-get install -y \
-    default-libmysqlclient-dev \
-    gcc \
-    && pip install paho-mqtt mysql-connector-python \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# Set the working directory in the container
-WORKDIR /app
-
-# Copy the current directory contents into the container at /app
-COPY ./recorder /app
-
-# Run the Python script when the container launches
-CMD ["python", "owntracks_mqtt_to_mysql.py"]
+FROM python:3.13-slim
+WORKDIR /srv
+COPY app/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app /srv/app
+# The map library is served by the app itself, pinned to one version.
+ADD https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js /srv/app/static/vendor/maplibre-gl.js
+ADD https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css /srv/app/static/vendor/maplibre-gl.css
+RUN chmod -R a+rX /srv/app
+USER nobody
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

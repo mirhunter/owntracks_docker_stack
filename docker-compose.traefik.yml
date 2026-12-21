@@ -1,0 +1,31 @@
+# Optional: HTTPS for the web app and TLS for MQTT through an existing Traefik.
+#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
+services:
+  app:
+    environment:
+      - FORWARDED_ALLOW_IPS=*
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik"
+      - "traefik.http.routers.map.rule=Host(`${MAP_HOSTNAME}`)"
+      - "traefik.http.routers.map.entrypoints=websecure"
+      - "traefik.http.routers.map.tls.certresolver=letsencrypt"
+      - "traefik.http.services.map.loadbalancer.server.port=8000"
+    networks:
+      - traefik
+      - backend
+  mqtt:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik"
+      - "traefik.tcp.routers.mqtts.rule=HostSNI(`${MAP_HOSTNAME}`)"
+      - "traefik.tcp.routers.mqtts.entrypoints=mqtts"
+      - "traefik.tcp.routers.mqtts.tls.certresolver=letsencrypt"
+      - "traefik.tcp.services.mqtts.loadbalancer.server.port=1883"
+    networks:
+      - traefik
+      - backend
+
+networks:
+  traefik:
+    external: true

@@ -20,11 +20,10 @@ Never post passwords, hostnames you want kept private, or real location data.
    docker compose --env-file .env.example config -q
    ```
 
-5. If you changed the recorder, rebuild it and confirm a location reaches the database:
+5. Start the stack and try your change, including with a second account if it touches access:
 
    ```
-   docker build -t owntracks-mqtt-mysql .
-   docker compose up -d
+   docker compose up -d --build
    ```
 
 6. Update `README.md` and `.env.example` if you add or change a setting.

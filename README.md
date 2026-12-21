@@ -1,91 +1,84 @@
 # owntracks_docker_stack
 
-A small [OwnTracks](https://owntracks.org/) back end as a Docker Compose stack: an MQTT broker
-receives location updates from the OwnTracks apps, a Python recorder writes them to MySQL, and
-a PHP container serves a health endpoint for the database.
+A self-hosted [OwnTracks](https://owntracks.org/) back end with a live map, as a Docker Compose
+stack. The map blends from a flat map into a globe as you zoom out.
 
 ```
- OwnTracks app --MQTT--> Mosquitto --> recorder (Python) --> MySQL
-                                                              ^
-                                       apache/PHP status.php -+  (health check)
+ OwnTracks app <--MQTT--> Mosquitto <--> app (Python) <--> MySQL
+                                            |
+                                    browser (live map)
 ```
 
-## What is in the repo
+## Features
 
-```
- Path                                Role
- ----------------------------------  ---------------------------------------------
- docker-compose.yml                  mysql, mosquitto, apache/php, recorder
- recorder/owntracks_mqtt_to_mysql.py subscribes to owntracks/+/+, inserts locations
- Dockerfile                          builds the recorder image (owntracks-mqtt-mysql)
- www/status.php                      returns 200 "OK" if the DB accepts a login, else 503
- build_deploy.sh                     builds and runs the recorder alone, from an env file
- .env.example                        template for the real, gitignored .env
-```
-
-The map web page itself is not part of this repo; `www/` only holds the status endpoint.
+- Live map: positions are pushed to the browser as they arrive; click a device for its last 24 hours.
+- Accounts (households) with their own users and devices. An account sees only its own.
+- Phone setup by QR code (one use, 15 minutes) or `.otrc` file.
+- A separate broker login per device. A device can publish only its own topic and receives
+  only its account's locations.
 
 ## Setup
 
-1. Copy the template and edit it. Change every password and host:
+1. Copy the template and replace every `change-me`:
 
    ```
    cp .env.example .env
    ```
 
-2. Build the recorder image (the compose file uses it by name):
+2. Start it:
 
    ```
-   docker build -t owntracks-mqtt-mysql .
+   docker compose up -d --build
    ```
 
-3. Put your Mosquitto configuration in `mosquitto/config/`, replace the `map.domain.tld`
-   host rules in `docker-compose.yml`, and make sure the external Docker network `traefik`
-   exists (or remove the Traefik labels if you do not use it).
+3. Open `http://localhost:8080`. **The first visitor creates the global administrator**, so do
+   this before anyone else can reach the page, or set `SETUP_TOKEN` in `.env` first.
 
-4. Start it:
+4. Under **Manage**, add a device, then use **Set up phone** on the Devices panel.
 
-   ```
-   docker compose up -d
-   ```
+For HTTPS and MQTT over TLS through an existing Traefik (with a `traefik` network, `websecure`
+and `mqtts` entry points and a `letsencrypt` resolver), set `MAP_HOSTNAME`,
+`PUBLIC_URL=https://<hostname>`, `MQTT_PUBLIC_HOST=<hostname>`, `MQTT_PUBLIC_PORT=8883`,
+`MQTT_PUBLIC_TLS=true` and `MQTT_BIND=127.0.0.1`, then run:
 
-`build_deploy.sh` is an alternative for running only the recorder against an existing
-broker and database: `./build_deploy.sh [env-file]`. It refuses to run while the env file
-still holds a placeholder password.
+```
+docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
+```
+
+## Roles
+
+```
+ Role           Can do
+ -------------  -----------------------------------------------------------
+ Member         See the account's devices and history, request a location
+ Account admin  Also manage the account's users and devices
+ Global admin   Everything, in every account; create and delete accounts
+```
 
 ## Configuration
 
-All settings are environment variables, read from `.env` by Compose.
+`.env.example` lists and explains every setting.
 
-```
- Variable             Meaning
- -------------------  ----------------------------------------------------------
- TZ                   Time zone for the containers
- MYSQL_HOST           Database host the recorder connects to
- MYSQL_DATABASE       Database name (default owntracks)
- MYSQL_USER           Database user. Required, no default.
- MYSQL_PASSWORD       Database password. Required, no default.
- MYSQL_ROOT_PASSWORD  Root password for the bundled MySQL container
- MQTT_BROKER          Broker host the recorder subscribes to
- MQTT_PORT            Broker port (default 1883)
- MQTT_USERNAME        Broker user
- MQTT_PASSWORD        Broker password
- WEB_DOCUMENT_ROOT    Document root inside the PHP container
- PHP_MEMORY_LIMIT     PHP memory limit
-```
+## Upgrading from the recorder-only version
 
-The recorder exits with an error if `MYSQL_USER` or `MYSQL_PASSWORD` is not set; there are
-no built-in default credentials.
+- The `recorder` and `apache` services are replaced by `app`, and `/status.php` by `/healthz`.
+- The broker now uses `broker/mosquitto.conf` with dynamic security. Old broker users and
+  `mosquitto/config/` are not used: add each phone as a device and set it up again.
+- The `locations` table is kept. A global admin who adds a device with the same person and
+  device names sees its earlier history.
+- MySQL is no longer published on the host.
+- The stack now pins MySQL 8.4. If your data was created by a newer MySQL, set the
+  `db` image in `docker-compose.yml` to match before starting.
 
 ## Security notes
 
-- `.env` holds credentials and is gitignored. Only `.env.example` (placeholders) is tracked.
-- `docker-compose.yml` publishes MySQL on host port 3306 on every interface. If nothing outside
-  the host needs it, change it to `127.0.0.1:3306:3306` or remove the `ports:` entry; the
-  other containers reach the database over the internal `backend` network.
-- The recorder connects to MQTT without TLS by default (port 1883). Use the broker's TLS
-  listener (8883) for anything that crosses an untrusted network.
-- `www/status.php` needs no login and only reports `OK` or `DB ERROR`.
+- `.env` holds credentials and is gitignored.
+- Plain MQTT (port 1883) sends passwords and locations unencrypted. Use TLS across any
+  untrusted network.
+- Serve the web page over HTTPS when it is reachable from the internet.
+- Browsers load map tiles from the server in `MAP_STYLE_URL` (default
+  [OpenFreeMap](https://openfreemap.org/)), which therefore sees the areas being viewed.
+- Deleting a device also deletes its broker login and location history.
 
 ## License
 
