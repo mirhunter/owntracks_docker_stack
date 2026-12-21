@@ -45,6 +45,8 @@ def on_message(client, userdata, msg):
 
 def insert_location(user, device, payload):
     """Insert all location data into MySQL."""
+    connection = None
+    cursor = None
     try:
         connection = mysql.connector.connect(
             host=MYSQL_HOST,
@@ -121,8 +123,9 @@ def insert_location(user, device, payload):
     except Error as e:
         print(f"Error: {e}")
     finally:
-        if connection.is_connected():
-            cursor.close()
+        if connection is not None and connection.is_connected():
+            if cursor is not None:
+                cursor.close()
             connection.close()
 
 # Initialize MQTT Client

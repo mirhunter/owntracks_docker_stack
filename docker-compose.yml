@@ -71,6 +71,10 @@ services:
     environment:
       - WEB_DOCUMENT_ROOT=${WEB_DOCUMENT_ROOT}
       - PHP_MEMORY_LIMIT=${PHP_MEMORY_LIMIT}
+      - MYSQL_HOST=${MYSQL_HOST}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost/status.php"]
       interval: 30s
@@ -81,6 +85,7 @@ services:
       - backend
   recorder:
     image: owntracks-mqtt-mysql
+    restart: unless-stopped
     depends_on:
       - db
       - mqtt
@@ -93,6 +98,8 @@ services:
       - MYSQL_USER=${MYSQL_USER}
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - MYSQL_DATABASE=${MYSQL_DATABASE}
+    networks:
+      - backend
 
 networks:
   traefik:
