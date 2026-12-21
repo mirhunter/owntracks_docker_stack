@@ -21,6 +21,27 @@ function applyTheme() {
 }
 systemDark.addEventListener('change', applyTheme);
 
+// OpenFreeMap's dark style has only flat buildings, so add the 3D ones it lacks
+function addBuildings(target) {
+  const layers = target.getStyle().layers;
+  if (layers.some(l => l.type === 'fill-extrusion')) return;
+  const flat = layers.find(l => l['source-layer'] === 'building');
+  if (!flat) return;
+  // Above the roads and railways, which would otherwise cross the buildings,
+  // and below the labels that follow them
+  const roads = layers.findLastIndex(l => l.type === 'line' && l['source-layer'] === 'transportation');
+  target.addLayer({
+    id: 'building-3d', type: 'fill-extrusion', source: flat.source, 'source-layer': 'building',
+    minzoom: 14, filter: ['!', ['has', 'hide_3d']],
+    paint: {
+      'fill-extrusion-color': isDark() ? '#56617a' : '#dedbd5',
+      'fill-extrusion-height': ['get', 'render_height'],
+      'fill-extrusion-base': ['get', 'render_min_height'],
+      'fill-extrusion-opacity': 0.85,
+    },
+  }, layers[roads + 1]?.id);
+}
+
 // A new style drops added layers, so the track is drawn again after each load
 function drawTrack() {
   if (!track || !styleReady) return;
@@ -120,7 +141,7 @@ async function showMap(state) {
   map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [-40, 30], zoom: 1.5 });
   map.styleUrl = mapStyle();
   // Globe when zoomed out; MapLibre blends to a flat map as you zoom in
-  map.on('style.load', () => { styleReady = true; map.setProjection({ type: 'globe' }); drawTrack(); });
+  map.on('style.load', () => { styleReady = true; map.setProjection({ type: 'globe' }); addBuildings(map); drawTrack(); });
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.GlobeControl(), 'top-right');
 
