@@ -11,6 +11,7 @@ stack. The map blends from a flat map into a globe as you zoom out.
 
 ## Features
 
+- Light and dark mode, following the device's setting or chosen with the button in the panel.
 - Live map: positions are pushed to the browser as they arrive; click a device for its last 24 hours.
 - Accounts (households) with their own users and devices. An account sees only its own.
 - Phone setup by QR code (one use, 15 minutes) or `.otrc` file.
@@ -76,7 +77,7 @@ docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
 - Plain MQTT (port 1883) sends passwords and locations unencrypted. Use TLS across any
   untrusted network.
 - Serve the web page over HTTPS when it is reachable from the internet.
-- Browsers load map tiles from the server in `MAP_STYLE_URL` (default
+- Browsers load map tiles from the servers in `MAP_STYLE_URL` and `MAP_STYLE_DARK_URL` (default
   [OpenFreeMap](https://openfreemap.org/)), which therefore sees the areas being viewed.
 - Deleting a device also deletes its broker login and location history.
 

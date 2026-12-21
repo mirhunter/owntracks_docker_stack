@@ -68,6 +68,7 @@ services:
       - PUBLIC_URL=${PUBLIC_URL}
       - SETUP_TOKEN=${SETUP_TOKEN}
       - MAP_STYLE_URL=${MAP_STYLE_URL}
+      - MAP_STYLE_DARK_URL=${MAP_STYLE_DARK_URL}
       # Proxies whose X-Forwarded-* headers are believed
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     healthcheck:

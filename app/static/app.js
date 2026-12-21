@@ -2,6 +2,32 @@
 const $ = id => document.getElementById(id);
 let me, map, view = 'devices', devices = [], accounts = [], following = false;
 const markers = new Map();
+let styles, track = null;
+
+// Theme: follow the device unless the user picks one (remembered per browser)
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const THEMES = ['auto', 'light', 'dark'];
+const theme = () => THEMES.includes(localStorage.theme) ? localStorage.theme : 'auto';
+const isDark = () => theme() === 'dark' || (theme() === 'auto' && systemDark.matches);
+const mapStyle = () => isDark() ? styles.dark_style : styles.style;
+
+function applyTheme() {
+  document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
+  $('theme').textContent = `Theme: ${theme()}`;
+  if (map && map.styleUrl !== mapStyle()) map.setStyle(map.styleUrl = mapStyle(), { diff: false });
+}
+systemDark.addEventListener('change', applyTheme);
+
+// A new style drops added layers, so the track is drawn again after each load
+function drawTrack() {
+  if (!track) return;
+  if (map.getSource('track')) map.getSource('track').setData(track.line);
+  else {
+    map.addSource('track', { type: 'geojson', data: track.line });
+    map.addLayer({ id: 'track', type: 'line', source: 'track', paint: { 'line-width': 3 } });
+  }
+  map.setPaintProperty('track', 'line-color', track.color);
+}
 
 // All text goes in as text nodes, so names can never be read as markup
 function h(tag, props = {}, ...children) {
@@ -58,6 +84,12 @@ const action = (label, run, className = '') => h('button', {
 async function start() {
   const state = await api('state');
   me = state.user;
+  styles = state;
+  $('theme').onclick = () => {
+    localStorage.theme = THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
+    applyTheme();
+  };
+  applyTheme();
   if (me) return showMap(state);
   const setup = state.setup;
   const fields = [
@@ -82,9 +114,10 @@ async function showMap(state) {
   document.querySelector('[data-view=admin]').hidden = me.role === 'member';
   document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { view = b.dataset.view; render(); }; });
 
-  map = new maplibregl.Map({ container: 'map', style: state.style, center: [-40, 30], zoom: 1.5 });
+  map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [-40, 30], zoom: 1.5 });
+  map.styleUrl = mapStyle();
   // Globe when zoomed out; MapLibre blends to a flat map as you zoom in
-  map.on('style.load', () => map.setProjection({ type: 'globe' }));
+  map.on('style.load', () => { map.setProjection({ type: 'globe' }); drawTrack(); });
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.GlobeControl(), 'top-right');
 
@@ -144,12 +177,8 @@ async function focus(id) {
   following = id;
   map.flyTo({ center: [device.last.lon, device.last.lat], zoom: Math.max(map.getZoom(), 14) });
   const line = { type: 'Feature', geometry: { type: 'LineString', coordinates: await api(`devices/${id}/track`) } };
-  if (map.getSource('track')) map.getSource('track').setData(line);
-  else {
-    map.addSource('track', { type: 'geojson', data: line });
-    map.addLayer({ id: 'track', type: 'line', source: 'track', paint: { 'line-width': 3 } });
-  }
-  map.setPaintProperty('track', 'line-color', device.color);
+  track = { line, color: device.color };
+  drawTrack();
 }
 
 // Panels -----------------------------------------------------------------

@@ -31,3 +31,4 @@ MQTT_PUBLIC_TLS = flag('MQTT_PUBLIC_TLS')
 PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')
 SETUP_TOKEN = os.environ.get('SETUP_TOKEN', '')
 MAP_STYLE_URL = os.environ.get('MAP_STYLE_URL') or 'https://tiles.openfreemap.org/styles/liberty'
+MAP_STYLE_DARK_URL = os.environ.get('MAP_STYLE_DARK_URL') or 'https://tiles.openfreemap.org/styles/dark'
