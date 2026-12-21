@@ -175,7 +175,8 @@ class Setup(Credentials):
 @app.get('/api/state')
 def state(request: Request):
     return {'setup': needs_setup(), 'setup_token_required': bool(config.SETUP_TOKEN),
-            'user': session_user(request), 'style': config.MAP_STYLE_URL}
+            'user': session_user(request), 'style': config.MAP_STYLE_URL,
+            'dark_style': config.MAP_STYLE_DARK_URL}
 
 
 @app.post('/api/setup')
