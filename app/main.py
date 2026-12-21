@@ -95,6 +95,9 @@ async def headers(request, call_next):
     response.headers['Referrer-Policy'] = 'no-referrer'
     if request.url.path.startswith(('/api/', '/p/')):
         response.headers['Cache-Control'] = 'no-store'
+    elif request.url.path == '/' or request.url.path.startswith('/static/'):
+        # Ask each time, so an update is picked up (unchanged files answer 304)
+        response.headers['Cache-Control'] = 'no-cache'
     return response
 
 

@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let me, map, view = 'devices', devices = [], accounts = [], following = false;
 const markers = new Map();
-let styles, track = null;
+let styles, track = null, styleReady = false;
 
 // Theme: follow the device unless the user picks one (remembered per browser)
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
@@ -14,13 +14,16 @@ const mapStyle = () => isDark() ? styles.dark_style : styles.style;
 function applyTheme() {
   document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
   $('theme').textContent = `Theme: ${theme()}`;
-  if (map && map.styleUrl !== mapStyle()) map.setStyle(map.styleUrl = mapStyle(), { diff: false });
+  if (map && map.styleUrl !== mapStyle()) {
+    styleReady = false;
+    map.setStyle(map.styleUrl = mapStyle(), { diff: false });
+  }
 }
 systemDark.addEventListener('change', applyTheme);
 
 // A new style drops added layers, so the track is drawn again after each load
 function drawTrack() {
-  if (!track) return;
+  if (!track || !styleReady) return;
   if (map.getSource('track')) map.getSource('track').setData(track.line);
   else {
     map.addSource('track', { type: 'geojson', data: track.line });
@@ -117,13 +120,15 @@ async function showMap(state) {
   map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [-40, 30], zoom: 1.5 });
   map.styleUrl = mapStyle();
   // Globe when zoomed out; MapLibre blends to a flat map as you zoom in
-  map.on('style.load', () => { map.setProjection({ type: 'globe' }); drawTrack(); });
+  map.on('style.load', () => { styleReady = true; map.setProjection({ type: 'globe' }); drawTrack(); });
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.GlobeControl(), 'top-right');
 
+  // Fitting before the map has fully loaded zooms to the wrong level
+  const loaded = new Promise(resolve => map.once('load', resolve));
   await refresh();
   render();
-  fit();
+  loaded.then(fit);
   const events = new EventSource('/api/events');
   events.onmessage = event => {
     const { device_id, ...point } = JSON.parse(event.data);
@@ -131,13 +136,19 @@ async function showMap(state) {
     if (!device) return refresh().then(render);
     device.last = point;
     place(device);
+    extendTrack(device_id, point);
     if (following === device_id) map.easeTo({ center: [point.lon, point.lat] });
     if (view === 'devices') render();
   };
   // Catch up on anything missed while the connection was down
   let dropped = false;
   events.onerror = () => { dropped = true; };
-  events.onopen = () => { if (dropped) { dropped = false; refresh().then(render); } };
+  events.onopen = () => {
+    if (!dropped) return;
+    dropped = false;
+    refresh().then(render);
+    if (track) loadTrack(track.id);
+  };
 }
 
 async function refresh() {
@@ -168,7 +179,10 @@ function fit() {
   if (!seen.length) return;
   const bounds = new maplibregl.LngLatBounds();
   seen.forEach(d => bounds.extend([d.last.lon, d.last.lat]));
-  map.fitBounds(bounds, { padding: 80, maxZoom: 14, duration: 0 });
+  // fitBounds can overshoot on a single point in globe view, so go there directly
+  const sw = bounds.getSouthWest(), ne = bounds.getNorthEast();
+  if (sw.lng === ne.lng && sw.lat === ne.lat) map.jumpTo({ center: sw, zoom: 14 });
+  else map.fitBounds(bounds, { padding: 80, maxZoom: 14, duration: 0 });
 }
 
 async function focus(id) {
@@ -176,8 +190,24 @@ async function focus(id) {
   if (!device.last) return;
   following = id;
   map.flyTo({ center: [device.last.lon, device.last.lat], zoom: Math.max(map.getZoom(), 14) });
-  const line = { type: 'Feature', geometry: { type: 'LineString', coordinates: await api(`devices/${id}/track`) } };
-  track = { line, color: device.color };
+  await loadTrack(id);
+}
+
+async function loadTrack(id) {
+  const device = devices.find(d => d.id === id);
+  if (!device) return;
+  const coordinates = await api(`devices/${id}/track`);
+  track = { id, color: device.color, line: { type: 'Feature', geometry: { type: 'LineString', coordinates } } };
+  drawTrack();
+}
+
+// Add each new position to the line that is showing
+function extendTrack(id, point) {
+  if (track?.id !== id) return;
+  const coordinates = track.line.geometry.coordinates;
+  const last = coordinates.at(-1);
+  if (last && last[0] === point.lon && last[1] === point.lat) return;
+  coordinates.push([point.lon, point.lat]);
   drawTrack();
 }
 
