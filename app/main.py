@@ -179,7 +179,10 @@ class Setup(Credentials):
 def state(request: Request):
     return {'setup': needs_setup(), 'setup_token_required': bool(config.SETUP_TOKEN),
             'user': session_user(request), 'style': config.MAP_STYLE_URL,
-            'dark_style': config.MAP_STYLE_DARK_URL}
+            'dark_style': config.MAP_STYLE_DARK_URL,
+            'satellite': {'url': config.MAP_SATELLITE_URL,
+                          'attribution': config.MAP_SATELLITE_ATTRIBUTION,
+                          'max_zoom': config.MAP_SATELLITE_MAX_ZOOM}}
 
 
 @app.post('/api/setup')
@@ -429,8 +432,17 @@ def locate(device_id: int, user=Depends(signed_in)):
 def track(device_id: int, hours: int = 24, user=Depends(signed_in)):
     device = own_device(device_id, user)
     since = max(device['history_from'], int(time.time()) - max(1, min(hours, 24 * 31)) * 3600)
-    rows = db.query("""SELECT lon, lat FROM locations WHERE `user` = %s AND `device` = %s
-                       AND `timestamp` >= %s ORDER BY `timestamp` DESC, id DESC LIMIT 5000""",
+    # Repeats of the same position (a parked device) are left out before the limit,
+    # so the points that are returned all show movement
+    rows = db.query("""
+        SELECT lon, lat FROM (
+            SELECT lon, lat, `timestamp`, id,
+                   LAG(lon) OVER w AS previous_lon, LAG(lat) OVER w AS previous_lat
+            FROM locations WHERE `user` = %s AND `device` = %s AND `timestamp` >= %s
+            WINDOW w AS (ORDER BY `timestamp`, id)
+        ) points
+        WHERE previous_lon IS NULL OR lon <> previous_lon OR lat <> previous_lat
+        ORDER BY `timestamp` DESC, id DESC LIMIT 5000""",
                     (device['ot_user'], device['device'], since))
     return [[row['lon'], row['lat']] for row in reversed(rows)]
 

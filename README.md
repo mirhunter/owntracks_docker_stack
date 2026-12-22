@@ -78,7 +78,8 @@ docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
   untrusted network.
 - Serve the web page over HTTPS when it is reachable from the internet.
 - Browsers load map tiles from the servers in `MAP_STYLE_URL` and `MAP_STYLE_DARK_URL` (default
-  [OpenFreeMap](https://openfreemap.org/)), which therefore sees the areas being viewed.
+  [OpenFreeMap](https://openfreemap.org/)), which therefore sees the areas being viewed. The same goes for the server in
+  `MAP_SATELLITE_URL`, if you turn on the satellite view.
 - Deleting a device also deletes its broker login and location history.
 
 ## License
