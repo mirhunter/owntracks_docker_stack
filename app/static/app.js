@@ -63,16 +63,22 @@ function addBuildings(target) {
 }
 
 // Buildings coloured by use. The tiles give buildings no type and merge many into
-// one shape, so they are split up here and matched to the land use they stand on.
+// one shape, so they are split up here and matched to the land use they stand on,
+// or without one, to the places (shops, schools) inside them.
 const USES = {
   residential: { label: 'Residential', light: '#e6c35c', dark: '#b8963a', classes: ['residential'] },
-  commercial: { label: 'Commercial', light: '#dd7257', dark: '#b9553d', classes: ['commercial', 'retail'] },
+  commercial: { label: 'Commercial', light: '#dd7257', dark: '#b9553d', classes: ['commercial', 'retail'],
+    places: ['shop', 'grocery', 'clothing_store', 'alcohol_shop', 'bakery', 'butcher', 'music', 'restaurant', 'cafe', 'fast_food', 'ice_cream',
+      'bar', 'beer', 'bank', 'office', 'lodging', 'fuel', 'car', 'bicycle', 'hairdresser', 'laundry', 'pharmacy', 'cinema', 'veterinary'] },
   industrial: { label: 'Industrial', light: '#a083c9', dark: '#8468b3', classes: ['industrial', 'quarry'] },
-  education: { label: 'Education', light: '#5b9bd5', dark: '#4583bd', classes: ['school', 'university', 'college', 'kindergarten'] },
-  medical: { label: 'Medical', light: '#45b39d', dark: '#2f9480', classes: ['hospital'] },
-  other: { label: 'Other', light: '#dedbd5', dark: '#56617a', classes: ['library', 'stadium', 'bus_station', 'railway', 'military', 'cemetery', 'zoo', 'theme_park'] },
+  education: { label: 'Education', light: '#5b9bd5', dark: '#4583bd', classes: ['school', 'university', 'college', 'kindergarten'],
+    places: ['school', 'college'] },
+  medical: { label: 'Medical', light: '#45b39d', dark: '#2f9480', classes: ['hospital'], places: ['hospital', 'doctors', 'dentist'] },
+  other: { label: 'Other', light: '#dedbd5', dark: '#56617a', classes: ['library', 'stadium', 'bus_station', 'railway', 'military', 'cemetery', 'zoo', 'theme_park'],
+    places: ['place_of_worship', 'town_hall', 'police', 'fire_station', 'museum', 'theatre'] },
 };
 const useOf = new Map(Object.entries(USES).flatMap(([use, { classes }]) => classes.map(c => [c, use])));
+const useOfPlace = new Map(Object.entries(USES).flatMap(([use, { places = [] }]) => places.map(c => [c, use])));
 const useColor = use => USES[use][isDark() ? 'dark' : 'light'];
 const colorBuildings = () => localStorage.buildingUse !== '0';
 let plain = null, usesShown = '', usesTimer = null;
@@ -105,7 +111,22 @@ function landUses(features) {
 function useAt(point, areas) {
   const [x, y] = point;
   return areas.find(a => x >= a.west && x <= a.east && y >= a.south && y <= a.north
-    && inRing(point, a.rings[0]) && !a.rings.slice(1).some(hole => inRing(point, hole)))?.use ?? 'other';
+    && inRing(point, a.rings[0]) && !a.rings.slice(1).some(hole => inRing(point, hole)))?.use;
+}
+
+// The most common use among the places inside a building
+function useInside(ring, places) {
+  let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity;
+  for (const [x, y] of ring) {
+    west = Math.min(west, x); east = Math.max(east, x);
+    south = Math.min(south, y); north = Math.max(north, y);
+  }
+  const votes = {};
+  for (const { use, point } of places) {
+    if (point[0] < west || point[0] > east || point[1] < south || point[1] > north || !inRing(point, ring)) continue;
+    votes[use] = (votes[use] ?? 0) + 1;
+  }
+  return Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 // Runs on each style load, as a new style drops the added layer
@@ -139,15 +160,17 @@ function updateBuildingUses() {
   if (!styleReady || !plain || !colorBuildings() || map.getZoom() < (plain.minzoom ?? 0)) return;
   const buildings = map.querySourceFeatures(plain.source, { sourceLayer: 'building' });
   const land = map.querySourceFeatures(plain.source, { sourceLayer: 'landuse' });
+  const places = map.querySourceFeatures(plain.source, { sourceLayer: 'poi' }).flatMap(f =>
+    useOfPlace.has(f.properties.class) ? [{ use: useOfPlace.get(f.properties.class), point: f.geometry.coordinates }] : []);
   // Most moves stay within the tiles already shown
-  const key = `${land.length} ${buildings.map(f => f.id).join()}`;
+  const key = `${land.length} ${places.length} ${buildings.map(f => f.id).join()}`;
   if (key === usesShown) return;
   usesShown = key;
   const areas = landUses(land);
   const features = buildings.flatMap(f => polygons(f.geometry).map(coordinates => {
     const ring = coordinates[0].slice(1);
     const center = [0, 1].map(i => ring.reduce((sum, c) => sum + c[i], 0) / ring.length);
-    return { type: 'Feature', properties: { ...f.properties, use: useAt(center, areas) }, geometry: { type: 'Polygon', coordinates } };
+    return { type: 'Feature', properties: { ...f.properties, use: useAt(center, areas) ?? useInside(coordinates[0], places) ?? 'other' }, geometry: { type: 'Polygon', coordinates } };
   }));
   map.getSource('building-uses').setData({ type: 'FeatureCollection', features });
 }
