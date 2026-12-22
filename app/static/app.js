@@ -9,15 +9,36 @@ const systemDark = matchMedia('(prefers-color-scheme: dark)');
 const THEMES = ['auto', 'light', 'dark'];
 const theme = () => THEMES.includes(localStorage.theme) ? localStorage.theme : 'auto';
 const isDark = () => theme() === 'dark' || (theme() === 'auto' && systemDark.matches);
-const mapStyle = () => isDark() ? styles.dark_style : styles.style;
+const satellite = () => Boolean(styles.satellite.url) && localStorage.satellite === '1';
+// Satellite view takes its roads and labels from the light style, whose outlined text reads over imagery
+const mapStyle = () => !satellite() && isDark() ? styles.dark_style : styles.style;
+
+// Imagery underneath, keeping only the roads, borders and names of the style
+function hybrid(previous, next) {
+  const { url, attribution, max_zoom: maxzoom } = styles.satellite;
+  // Shop and bus stop icons are left out, as they bury the imagery
+  const overlay = next.layers.filter(l => (l.type === 'symbol' && l['source-layer'] !== 'poi')
+    || (l.type === 'line' && ['transportation', 'boundary'].includes(l['source-layer']) && !l.id.includes('casing')));
+  return {
+    ...next,
+    sources: { ...next.sources, imagery: { type: 'raster', tiles: [url], tileSize: 256, maxzoom, attribution } },
+    layers: [{ id: 'imagery', type: 'raster', source: 'imagery' },
+      ...overlay.map(l => l.type === 'line' ? { ...l, paint: { ...l.paint, 'line-opacity': 0.55 } } : l)],
+  };
+}
+
+function setBase() {
+  const key = `${satellite()} ${mapStyle()}`;
+  if (map.base === key) return;
+  map.base = key;
+  styleReady = false;
+  map.setStyle(mapStyle(), { diff: false, transformStyle: satellite() ? hybrid : undefined });
+}
 
 function applyTheme() {
   document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
   $('theme').textContent = `Theme: ${theme()}`;
-  if (map && map.styleUrl !== mapStyle()) {
-    styleReady = false;
-    map.setStyle(map.styleUrl = mapStyle(), { diff: false });
-  }
+  if (map) setBase();
 }
 systemDark.addEventListener('change', applyTheme);
 
@@ -51,6 +72,24 @@ function drawTrack() {
     map.addLayer({ id: 'track', type: 'line', source: 'track', paint: { 'line-width': 3 } });
   }
   map.setPaintProperty('track', 'line-color', track.color);
+}
+
+// Map/satellite switch, stacked with the zoom and globe buttons
+function satelliteControl() {
+  const button = h('button', { type: 'button', className: 'satellite-toggle' });
+  const box = h('div', { className: 'maplibregl-ctrl maplibregl-ctrl-group' }, button);
+  const show = () => {
+    button.title = satellite() ? 'Show the map' : 'Show satellite imagery';
+    button.setAttribute('aria-label', 'Satellite view');
+    button.setAttribute('aria-pressed', String(satellite()));
+  };
+  button.onclick = () => {
+    localStorage.satellite = satellite() ? '' : '1';
+    show();
+    setBase();
+  };
+  show();
+  return { onAdd: () => box, onRemove: () => box.remove() };
 }
 
 // The panel can be folded away; the choice is remembered per browser
@@ -154,12 +193,13 @@ async function showMap(state) {
   document.querySelector('[data-view=admin]').hidden = me.role === 'member';
   document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { view = b.dataset.view; render(); }; });
 
-  map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [-40, 30], zoom: 1.5 });
-  map.styleUrl = mapStyle();
+  map = new maplibregl.Map({ container: 'map', center: [-40, 30], zoom: 1.5 });
   // Globe when zoomed out; MapLibre blends to a flat map as you zoom in
   map.on('style.load', () => { styleReady = true; map.setProjection({ type: 'globe' }); addBuildings(map); drawTrack(); });
+  setBase();
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.GlobeControl(), 'top-right');
+  if (styles.satellite.url) map.addControl(satelliteControl(), 'top-right');
 
   // Fitting before the map has fully loaded zooms to the wrong level
   const loaded = new Promise(resolve => map.once('load', resolve));

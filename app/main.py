@@ -179,7 +179,10 @@ class Setup(Credentials):
 def state(request: Request):
     return {'setup': needs_setup(), 'setup_token_required': bool(config.SETUP_TOKEN),
             'user': session_user(request), 'style': config.MAP_STYLE_URL,
-            'dark_style': config.MAP_STYLE_DARK_URL}
+            'dark_style': config.MAP_STYLE_DARK_URL,
+            'satellite': {'url': config.MAP_SATELLITE_URL,
+                          'attribution': config.MAP_SATELLITE_ATTRIBUTION,
+                          'max_zoom': config.MAP_SATELLITE_MAX_ZOOM}}
 
 
 @app.post('/api/setup')

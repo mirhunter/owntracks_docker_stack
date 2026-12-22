@@ -32,6 +32,8 @@ dialog svg { width: 100%; height: auto; }
 @media (max-width: 600px) { #panel:not(.min) { top: auto; bottom: 0; left: 0; width: 100%; max-height: 45%; border-radius: 8px 8px 0 0; } }
 a { color: var(--accent); }
 #theme { margin-top: 10px; }
+.maplibregl-ctrl-group button.satellite-toggle { margin: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 3 3 8l9 5 9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5'/%3E%3C/svg%3E") center / 19px no-repeat; }
+.maplibregl-ctrl-group button.satellite-toggle[aria-pressed=true] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231c8ccc' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 3 3 8l9 5 9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5'/%3E%3C/svg%3E"); }
 /* Map controls are inverted to match */
 [data-theme=dark] .maplibregl-ctrl-group { filter: invert(0.9) hue-rotate(180deg); }
 [data-theme=dark] .maplibregl-ctrl-attrib { background: #1b1f27cc; color: var(--muted); }

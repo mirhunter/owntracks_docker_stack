@@ -32,3 +32,7 @@ PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')
 SETUP_TOKEN = os.environ.get('SETUP_TOKEN', '')
 MAP_STYLE_URL = os.environ.get('MAP_STYLE_URL') or 'https://tiles.openfreemap.org/styles/liberty'
 MAP_STYLE_DARK_URL = os.environ.get('MAP_STYLE_DARK_URL') or 'https://tiles.openfreemap.org/styles/dark'
+# Raster tiles for the satellite view ({z}/{x}/{y}); blank hides the button
+MAP_SATELLITE_URL = os.environ.get('MAP_SATELLITE_URL', '')
+MAP_SATELLITE_ATTRIBUTION = os.environ.get('MAP_SATELLITE_ATTRIBUTION', '')
+MAP_SATELLITE_MAX_ZOOM = int(os.environ.get('MAP_SATELLITE_MAX_ZOOM') or 16)
