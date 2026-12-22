@@ -37,7 +37,6 @@ function setBase() {
 
 function applyTheme() {
   document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
-  $('theme').textContent = `Theme: ${theme()}`;
   if (map) setBase();
 }
 systemDark.addEventListener('change', applyTheme);
@@ -196,6 +195,24 @@ function drawTrack() {
   map.setPaintProperty('track', 'line-color', track.color);
 }
 
+// Steps through automatic, light and dark
+function themeControl() {
+  const button = h('button', { type: 'button' });
+  const box = h('div', { className: 'maplibregl-ctrl maplibregl-ctrl-group' }, button);
+  const show = () => {
+    button.className = `theme-toggle ${theme()}`;
+    button.title = `Theme: ${theme() === 'auto' ? 'automatic' : theme()}`;
+    button.setAttribute('aria-label', button.title);
+  };
+  button.onclick = () => {
+    localStorage.theme = THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
+    show();
+    applyTheme();
+  };
+  show();
+  return { onAdd: () => box, onRemove: () => box.remove() };
+}
+
 // Map/satellite switch, stacked with the zoom and globe buttons
 function satelliteControl() {
   const button = h('button', { type: 'button', className: 'satellite-toggle' });
@@ -286,10 +303,6 @@ async function start() {
   const state = await api('state');
   me = state.user;
   styles = state;
-  $('theme').onclick = () => {
-    localStorage.theme = THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
-    applyTheme();
-  };
   applyTheme();
   if (me) return showMap(state);
   const setup = state.setup;
@@ -325,6 +338,7 @@ async function showMap(state) {
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.GlobeControl(), 'top-right');
   if (styles.satellite.url) map.addControl(satelliteControl(), 'top-right');
+  map.addControl(themeControl(), 'top-right');
   map.addControl(buildingControl(), 'top-right');
 
   // Fitting before the map has fully loaded zooms to the wrong level
