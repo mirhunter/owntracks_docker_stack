@@ -63,6 +63,128 @@ function addBuildings(target) {
   }, layers[roads + 1]?.id);
 }
 
+// Buildings coloured by use. The tiles give buildings no type and merge many into
+// one shape, so they are split up here and matched to the land use they stand on.
+const USES = {
+  residential: { label: 'Residential', light: '#e6c35c', dark: '#b8963a', classes: ['residential'] },
+  commercial: { label: 'Commercial', light: '#dd7257', dark: '#b9553d', classes: ['commercial', 'retail'] },
+  industrial: { label: 'Industrial', light: '#a083c9', dark: '#8468b3', classes: ['industrial', 'quarry'] },
+  education: { label: 'Education', light: '#5b9bd5', dark: '#4583bd', classes: ['school', 'university', 'college', 'kindergarten'] },
+  medical: { label: 'Medical', light: '#45b39d', dark: '#2f9480', classes: ['hospital'] },
+  other: { label: 'Other', light: '#dedbd5', dark: '#56617a', classes: ['library', 'stadium', 'bus_station', 'railway', 'military', 'cemetery', 'zoo', 'theme_park'] },
+};
+const useOf = new Map(Object.entries(USES).flatMap(([use, { classes }]) => classes.map(c => [c, use])));
+const useColor = use => USES[use][isDark() ? 'dark' : 'light'];
+const colorBuildings = () => localStorage.buildingUse !== '0';
+let plain = null, usesShown = '', usesTimer = null;
+
+const polygons = ({ type, coordinates }) => type === 'Polygon' ? [coordinates] : type === 'MultiPolygon' ? coordinates : [];
+
+function inRing([x, y], ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function landUses(features) {
+  const areas = features.filter(f => useOf.has(f.properties.class)).flatMap(f => polygons(f.geometry).map(rings => {
+    const xs = rings[0].map(c => c[0]), ys = rings[0].map(c => c[1]);
+    const size = Math.abs(rings[0].reduce((sum, [x, y], i, r) => {
+      const [nx, ny] = r[(i + 1) % r.length];
+      return sum + (x - xs[0]) * (ny - ys[0]) - (nx - xs[0]) * (y - ys[0]);
+    }, 0));
+    return { use: useOf.get(f.properties.class), rings, size,
+      west: Math.min(...xs), east: Math.max(...xs), south: Math.min(...ys), north: Math.max(...ys) };
+  }));
+  // Smallest first, so a school inside a residential area counts as a school
+  return areas.sort((a, b) => a.size - b.size);
+}
+
+function useAt(point, areas) {
+  const [x, y] = point;
+  return areas.find(a => x >= a.west && x <= a.east && y >= a.south && y <= a.north
+    && inRing(point, a.rings[0]) && !a.rings.slice(1).some(hole => inRing(point, hole)))?.use ?? 'other';
+}
+
+// Runs on each style load, as a new style drops the added layer
+function addBuildingUses() {
+  usesShown = '';
+  const layers = map.getStyle().layers;
+  plain = layers.find(l => l.type === 'fill-extrusion' && l['source-layer'] === 'building') ?? null;
+  if (plain) {
+    const { 'source-layer': _, ...layer } = plain;
+    map.addSource('building-uses', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({
+      ...layer, id: 'building-uses', source: 'building-uses',
+      paint: { ...plain.paint, 'fill-extrusion-color': ['match', ['get', 'use'],
+        ...Object.keys(USES).filter(use => use !== 'other').flatMap(use => [use, useColor(use)]), useColor('other')] },
+    }, plain.id);
+  }
+  showBuildingUses();
+}
+
+function showBuildingUses() {
+  const on = Boolean(plain) && colorBuildings();
+  if (plain) {
+    map.setLayoutProperty('building-uses', 'visibility', on ? 'visible' : 'none');
+    map.setLayoutProperty(plain.id, 'visibility', on ? 'none' : 'visible');
+  }
+  updateLegend();
+  if (on) updateBuildingUses();
+}
+
+function updateBuildingUses() {
+  if (!styleReady || !plain || !colorBuildings() || map.getZoom() < (plain.minzoom ?? 0)) return;
+  const buildings = map.querySourceFeatures(plain.source, { sourceLayer: 'building' });
+  const land = map.querySourceFeatures(plain.source, { sourceLayer: 'landuse' });
+  // Most moves stay within the tiles already shown
+  const key = `${land.length} ${buildings.map(f => f.id).join()}`;
+  if (key === usesShown) return;
+  usesShown = key;
+  const areas = landUses(land);
+  const features = buildings.flatMap(f => polygons(f.geometry).map(coordinates => {
+    const ring = coordinates[0].slice(1);
+    const center = [0, 1].map(i => ring.reduce((sum, c) => sum + c[i], 0) / ring.length);
+    return { type: 'Feature', properties: { ...f.properties, use: useAt(center, areas) }, geometry: { type: 'Polygon', coordinates } };
+  }));
+  map.getSource('building-uses').setData({ type: 'FeatureCollection', features });
+}
+
+// Tiles arrive in bursts, so handle them together
+function queueBuildingUses() {
+  usesTimer ??= setTimeout(() => { usesTimer = null; updateBuildingUses(); }, 200);
+}
+
+function updateLegend() {
+  const legend = $('legend');
+  if (!legend) return;
+  legend.hidden = !plain || !colorBuildings() || map.getZoom() < (plain.minzoom ?? 0);
+  legend.replaceChildren(...Object.entries(USES).map(([use, { label }]) =>
+    h('div', {}, h('span', { className: 'dot', style: `background:${useColor(use)}` }), label)));
+}
+
+// Switch for the building colours, with their legend underneath
+function buildingControl() {
+  const button = h('button', { type: 'button', className: 'building-toggle' });
+  const box = h('div', { className: 'maplibregl-ctrl building-control' },
+    h('div', { className: 'maplibregl-ctrl-group' }, button), h('div', { id: 'legend', hidden: true }));
+  const show = () => {
+    button.title = colorBuildings() ? 'Show plain buildings' : 'Color buildings by land use';
+    button.setAttribute('aria-label', 'Color buildings by land use');
+    button.setAttribute('aria-pressed', String(colorBuildings()));
+  };
+  button.onclick = () => {
+    localStorage.buildingUse = colorBuildings() ? '0' : '1';
+    show();
+    if (styleReady) showBuildingUses();
+  };
+  show();
+  return { onAdd: () => box, onRemove: () => box.remove() };
+}
+
 // A new style drops added layers, so the track is drawn again after each load
 function drawTrack() {
   if (!track || !styleReady) return;
@@ -195,11 +317,15 @@ async function showMap(state) {
 
   map = new maplibregl.Map({ container: 'map', center: [-40, 30], zoom: 1.5 });
   // Globe when zoomed out; MapLibre blends to a flat map as you zoom in
-  map.on('style.load', () => { styleReady = true; map.setProjection({ type: 'globe' }); addBuildings(map); drawTrack(); });
+  map.on('style.load', () => { styleReady = true; map.setProjection({ type: 'globe' }); addBuildings(map); addBuildingUses(); drawTrack(); });
+  map.on('sourcedata', e => { if (e.tile && e.sourceId === plain?.source) queueBuildingUses(); });
+  map.on('moveend', queueBuildingUses);
+  map.on('zoomend', updateLegend);
   setBase();
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.GlobeControl(), 'top-right');
   if (styles.satellite.url) map.addControl(satelliteControl(), 'top-right');
+  map.addControl(buildingControl(), 'top-right');
 
   // Fitting before the map has fully loaded zooms to the wrong level
   const loaded = new Promise(resolve => map.once('load', resolve));
