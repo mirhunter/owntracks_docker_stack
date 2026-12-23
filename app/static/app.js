@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let me, map, view = 'devices', devices = [], accounts = [], following = false;
 const markers = new Map();
-let styles, track = null, styleReady = false;
+let styles, track = null, styleReady = false, flying = false, frame = null;
 
 // Theme: follow the device unless the user picks one (remembered per browser)
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
@@ -207,15 +207,40 @@ function buildingControl() {
   return { onAdd: () => box, onRemove: () => box.remove() };
 }
 
+const lineOf = coordinates => ({ type: 'Feature', geometry: { type: 'LineString', coordinates } });
+
+function drawLine(id, coordinates) {
+  if (map.getSource(id)) map.getSource(id).setData(lineOf(coordinates));
+  else {
+    map.addSource(id, { type: 'geojson', data: lineOf(coordinates) });
+    map.addLayer({ id, type: 'line', source: id, paint: { 'line-width': 3 } });
+  }
+  map.setPaintProperty(id, 'line-color', track.color);
+}
+
+// The track without the points its marker has yet to reach
+function passedTrack() {
+  const { coordinates } = track;
+  const path = markers.get(track.id)?.glide?.path;
+  const ahead = path && coordinates.length >= path.length && samePlace(coordinates.at(-path.length), path[0]);
+  return ahead ? coordinates.slice(0, -path.length) : coordinates;
+}
+
 // A new style drops added layers, so the track is drawn again after each load
 function drawTrack() {
   if (!track || !styleReady) return;
-  if (map.getSource('track')) map.getSource('track').setData(track.line);
-  else {
-    map.addSource('track', { type: 'geojson', data: track.line });
-    map.addLayer({ id: 'track', type: 'line', source: 'track', paint: { 'line-width': 3 } });
-  }
-  map.setPaintProperty('track', 'line-color', track.color);
+  drawLine('track', passedTrack());
+  drawTip();
+}
+
+// The end of the track is a short line of its own, cheap enough to redraw as the
+// marker moves. It overlaps the track, so no gap shows while that is redrawn.
+function drawTip() {
+  if (!track || !styleReady) return;
+  const passed = passedTrack();
+  const tip = passed.slice(-3);
+  if (passed !== track.coordinates) tip.push(markers.get(track.id).at);
+  drawLine('track-tip', tip.length > 1 ? tip : []);
 }
 
 // Steps through automatic, light and dark
@@ -375,9 +400,12 @@ async function showMap(state) {
     const device = devices.find(d => d.id === device_id);
     if (!device) return refresh().then(render);
     device.last = point;
-    place(device);
+    const duration = place(device, true);
     extendTrack(device_id, point);
-    if (following === device_id) map.easeTo({ center: [point.lon, point.lat] });
+    // Move with the marker, but let the flight to a newly picked device finish
+    if (following === device_id && !flying) {
+      map.easeTo({ center: [point.lon, point.lat], ...(duration && { duration, easing: t => t }) });
+    }
     if (view === 'devices') render();
   };
   // Catch up on anything missed while the connection was down
@@ -399,19 +427,85 @@ async function refresh() {
   devices.forEach(place);
 }
 
-function place(device) {
-  if (!device.last) return;
+// Markers glide between live updates that come close together, taking as long as
+// the last two were apart. After a longer silence or a big jump they go straight there.
+const GLIDE_MS = 6000, GLIDE_METERS = 2000;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const samePlace = (a, b) => a[0] === b[0] && a[1] === b[1];
+const meters = (a, b) => 111320 * Math.hypot((b[0] - a[0]) * Math.cos(a[1] * Math.PI / 180), b[1] - a[1]);
+
+// Move a gliding marker to where it should be by now
+function advance(marker) {
+  const { glide } = marker;
+  if (!glide) return;
+  const now = performance.now();
+  let distance = glide.speed * (now - glide.time);
+  glide.time = now;
+  while (glide.path.length) {
+    const next = glide.path[0], leg = meters(marker.at, next);
+    if (leg > distance) {
+      const part = distance / leg;
+      marker.at = marker.at.map((v, i) => v + (next[i] - v) * part);
+      return;
+    }
+    distance -= leg;
+    marker.at = glide.path.shift();
+  }
+  marker.glide = null;
+}
+
+function animate() {
+  frame = null;
+  for (const [id, marker] of markers) {
+    if (!marker.glide) continue;
+    const ahead = marker.glide.path.length;
+    advance(marker);
+    marker.setLngLat(marker.at);
+    if (track?.id === id) (marker.glide?.path.length === ahead ? drawTip : drawTrack)();
+    if (marker.glide) frame ??= requestAnimationFrame(animate);
+  }
+}
+
+// Send a marker to a position; returns how long it will take, 0 if it is there at once
+function moveMarker(marker, target, duration) {
+  advance(marker);
+  // Points not reached yet stay on the way, so the marker keeps to its track
+  const path = marker.glide?.path ?? [];
+  const lengthOf = route => route.reduce((sum, p, i) => sum + meters(i ? route[i - 1] : marker.at, p), 0);
+  if (marker.at && samePlace(path.at(-1) ?? marker.at, target)) return path.length ? lengthOf(path) / marker.glide.speed : 0;
+  const route = [...path, target];
+  const length = marker.at ? lengthOf(route) : 0;
+  if (duration > 0 && length > 0 && length <= GLIDE_METERS) {
+    marker.glide = { path: route, speed: length / duration, time: performance.now() };
+    frame ??= requestAnimationFrame(animate);
+    return duration;
+  }
+  marker.glide = null;
+  marker.at = target;
+  return 0;
+}
+
+function place(device, live = false) {
+  if (!device.last) return 0;
   let marker = markers.get(device.id);
   if (!marker) {
     const el = h('div', { className: 'marker', onclick: () => focus(device.id) });
-    marker = new maplibregl.Marker({ element: el, opacityWhenCovered: '0' });
+    marker = new maplibregl.Marker({ element: el, opacityWhenCovered: '0', subpixelPositioning: true });
     markers.set(device.id, marker);
   }
   const el = marker.getElement();
   el.textContent = device.tid;
   el.title = device.label;
   el.style.background = device.color;
-  marker.setLngLat([device.last.lon, device.last.lat]).addTo(map);
+  let duration = 0;
+  if (live) {
+    const now = performance.now(), gap = now - marker.heard;
+    marker.heard = now;
+    if (gap <= GLIDE_MS && !reducedMotion.matches) duration = gap;
+  }
+  duration = moveMarker(marker, [device.last.lon, device.last.lat], duration);
+  marker.setLngLat(marker.at).addTo(map);
+  return duration;
 }
 
 function fit() {
@@ -429,6 +523,9 @@ async function focus(id) {
   const device = devices.find(d => d.id === id);
   if (!device.last) return;
   following = id;
+  map.stop();
+  flying = true;
+  map.once('moveend', () => { flying = false; });
   map.flyTo({ center: [device.last.lon, device.last.lat], zoom: Math.max(map.getZoom(), 14) });
   await loadTrack(id);
 }
@@ -437,14 +534,14 @@ async function loadTrack(id) {
   const device = devices.find(d => d.id === id);
   if (!device) return;
   const coordinates = await api(`devices/${id}/track`);
-  track = { id, color: device.color, line: { type: 'Feature', geometry: { type: 'LineString', coordinates } } };
+  track = { id, color: device.color, coordinates };
   drawTrack();
 }
 
 // Add each new position to the line that is showing
 function extendTrack(id, point) {
   if (track?.id !== id) return;
-  const coordinates = track.line.geometry.coordinates;
+  const { coordinates } = track;
   const last = coordinates.at(-1);
   if (last && last[0] === point.lon && last[1] === point.lat) return;
   coordinates.push([point.lon, point.lat]);
